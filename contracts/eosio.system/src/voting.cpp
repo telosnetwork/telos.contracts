@@ -179,6 +179,9 @@ namespace eosiosystem {
          if( _grotation.next_rotation_time <= block_time ) {
             update_rotation_time(block_time);
             restart_missed_blocks_per_rotation(active_producers);
+            // Preserve both rotation cursors. Retry the next standby promptly
+            // when enough keyed candidates return, without resetting misses twice.
+            _grotation.bp_out_index |= rotation_retry_flag;
          }
          return;
       }
