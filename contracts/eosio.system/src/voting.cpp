@@ -130,30 +130,45 @@ namespace eosiosystem {
    }
    // TELOS END
 
+   std::vector<name> system_contract::get_producer_candidates( bool require_positive_votes ) const {
+      auto idx = _producers.get_index<"prototalvote"_n>();
+      std::vector<name> candidates;
+      candidates.reserve(max_paid_producers);
+      for( auto it = idx.cbegin(); it != idx.cend() && candidates.size() < max_paid_producers; ++it ) {
+         if( require_positive_votes && (!it->active() || !(it->total_votes > 0)) ) {
+            break;
+         }
+         if( it->active() ) {
+            candidates.emplace_back(it->owner);
+         }
+      }
+      return candidates;
+   }
+
    void system_contract::update_elected_producers( const block_timestamp& block_time ) {
       _gstate.last_producer_schedule_update = block_time;
 
-      auto idx = _producers.get_index<"prototalvote"_n>();
       bool is_savanna = is_savanna_consensus();
 
       // TELOS BEGIN
-      uint32_t totalActiveVotedProds = uint32_t(std::distance(idx.begin(), idx.end()));
-      totalActiveVotedProds = totalActiveVotedProds > MAX_PRODUCERS ? MAX_PRODUCERS : totalActiveVotedProds;
-
+      const auto candidates = get_producer_candidates(true);
       std::vector< producer_location_pair > active_producers, top_producers;
-      active_producers.reserve(totalActiveVotedProds);
+      active_producers.reserve(candidates.size());
 
-      for( auto it = idx.cbegin(); it != idx.cend() && active_producers.size() < totalActiveVotedProds /*TELOS*/ && 0 < it->total_votes && it->active(); ++it ) {
-         if( is_savanna && !has_active_finalizer_key(it->owner) ) {
+      // Apply the paid-rank boundary before filtering finalizer keys. Otherwise
+      // a keyless paid standby would pull an unpaid lower rank into rotation.
+      for( const auto& candidate : candidates ) {
+         const auto& prod = _producers.get(candidate.value);
+         if( is_savanna && !has_active_finalizer_key(prod.owner) ) {
             continue;
          }
 
          active_producers.emplace_back(
             eosio::producer_authority{
-               .producer_name = it->owner,
-               .authority     = it->get_producer_authority()
+               .producer_name = prod.owner,
+               .authority     = prod.get_producer_authority()
             },
-            it->location
+            prod.location
          );
       }
 
