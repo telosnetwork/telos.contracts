@@ -70,6 +70,14 @@ jobs:
           wasm_hash="$(sha256sum build/contracts/eosio.system/eosio.system.wasm | awk '{print $1}')"
           echo "eosio.system.abi  ${abi_hash}"
           echo "eosio.system.wasm ${wasm_hash}"
+      - name: Upload rehearsal artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: standby4-cdt412-${{ github.run_id }}
+          path: |
+            build/contracts/eosio.system/eosio.system.wasm
+            build/contracts/eosio.system/eosio.system.abi
+          if-no-files-found: error
       # Only enforce the expected release hashes on manually-dispatched runs
       # and release branches. Asserting on every PR would fail CI for any
       # legitimate contract change until the expected hashes are updated.
