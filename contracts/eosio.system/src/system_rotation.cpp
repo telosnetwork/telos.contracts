@@ -121,7 +121,12 @@ std::vector<producer_location_pair> system_contract::check_rotation_state( std::
         }
       };
 
-      if (_grotation.next_rotation_time <= block_time) {
+      const bool rotation_due = _grotation.next_rotation_time <= block_time;
+      const bool retry_after_keyed_shortage = (_grotation.bp_out_index & rotation_retry_flag) != 0;
+      // The retry flag is persisted in the high bit only while the keyed set
+      // is short. Remove it before comparing or indexing the saved cursor.
+      _grotation.bp_out_index &= ~rotation_retry_flag;
+      if (rotation_due || retry_after_keyed_shortage) {
 
         if (total_active_voted_prods > TOP_PRODUCERS) {
           _grotation.bp_out_index = _grotation.bp_out_index >= TOP_PRODUCERS - 1 ? 0 : _grotation.bp_out_index + 1;
@@ -138,8 +143,12 @@ std::vector<producer_location_pair> system_contract::check_rotation_state( std::
           clear_rotation();
         }
 
-        update_rotation_time(block_time);
-        restart_missed_blocks_per_rotation(prods);
+        // A recovery retry rotates immediately, but the missed-block window
+        // was already closed at the shortage boundary. Do not close it twice.
+        if (rotation_due) {
+          update_rotation_time(block_time);
+          restart_missed_blocks_per_rotation(prods);
+        }
       }
       else {
         if(total_active_voted_prods <= TOP_PRODUCERS) {
