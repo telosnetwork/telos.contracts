@@ -250,4 +250,43 @@ BOOST_FIXTURE_TEST_CASE( delfinkey_blocked_for_active_producer_under_savanna, fi
    BOOST_REQUIRE_EQUAL( success(), delfinkey( victim, victim_pub ) );
 } FC_LOG_AND_RETHROW()
 
+BOOST_FIXTURE_TEST_CASE( keyless_paid_standby_does_not_admit_unpaid_rank26, finalizer_key_tester ) try {
+   const asset large_asset = core_sym::from_string("80.0000");
+   create_account_with_resources("keyvoter2222"_n, config::system_account_name,
+                                 core_sym::from_string("1.0000"), false, large_asset, large_asset);
+   create_account_with_resources("keyvoter3333"_n, config::system_account_name,
+                                 core_sym::from_string("1.0000"), false, large_asset, large_asset);
+   std::vector<account_name> producers;
+   for (uint8_t i = 0; i < 26; ++i) producers.emplace_back(std::string("kprod") + toBase31(i));
+   setup_producer_accounts(producers);
+   for (const auto& producer : producers) BOOST_REQUIRE_EQUAL(success(), regproducer(producer));
+   transfer(config::system_account_name, "keyvoter2222"_n,
+            core_sym::from_string("400000000.0000"), config::system_account_name);
+   BOOST_REQUIRE_EQUAL(success(), stake("keyvoter2222"_n, core_sym::from_string("150000000.0000"), core_sym::from_string("150000000.0000")));
+   BOOST_REQUIRE_EQUAL(success(), vote("keyvoter2222"_n, vector<name>(producers.begin(), producers.begin()+25)));
+   transfer(config::system_account_name, "keyvoter3333"_n,
+            core_sym::from_string("2000000.0000"), config::system_account_name);
+   BOOST_REQUIRE_EQUAL(success(), stake("keyvoter3333"_n, core_sym::from_string("500000.0000"), core_sym::from_string("500000.0000")));
+   BOOST_REQUIRE_EQUAL(success(), vote("keyvoter3333"_n, vector<name>{producers.back()}));
+   activate_network();
+   produce_blocks(250);
+   for (size_t i=0; i<producers.size(); ++i) {
+      if (i==24) continue; // Paid rank25 has no finalizer key; rank26 does.
+      const auto key=new_bls_key();
+      BOOST_REQUIRE_EQUAL(success(), regfinkey(producers[i], key.get_public_key().to_string(), key.proof_of_possession().to_string()));
+   }
+   BOOST_REQUIRE_EQUAL(success(), switchtosvnn(config::system_account_name));
+   produce_blocks(10);
+   for (int cycle=0; cycle<6; ++cycle) {
+      produce_block(fc::hours(13));
+      produce_blocks(250);
+      const auto rotation=get_rotation_state();
+      BOOST_REQUIRE_NE(producers.back(), rotation["sbp_currently_in"].as<name>());
+      const auto policy=get_last_prop_finalizers();
+      for (const auto& fin : policy["last_proposed_finalizers"].get_array()) {
+         BOOST_REQUIRE_NE(producers.back().to_string(), fin["fin_authority"]["description"].as_string());
+      }
+   }
+} FC_LOG_AND_RETHROW()
+
 BOOST_AUTO_TEST_SUITE_END()
