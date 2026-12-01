@@ -173,6 +173,13 @@ namespace eosiosystem {
       }
 
       if( active_producers.size() == 0 || active_producers.size() < _gstate.last_producer_schedule_size ) {
+         // A keyed shortage prevents a new schedule proposal, but the existing
+         // schedule keeps producing and its missed-block metrics keep accruing.
+         // Close the elapsed accounting window even when rotation cannot run.
+         if( _grotation.next_rotation_time <= block_time ) {
+            update_rotation_time(block_time);
+            restart_missed_blocks_per_rotation(active_producers);
+         }
          return;
       }
 
