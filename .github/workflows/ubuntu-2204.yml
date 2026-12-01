@@ -13,7 +13,7 @@ env:
   # Commit SHA of tag teloszero-v1.2.2 (tags are mutable; pin the commit)
   TELOSZERO_REF: "fcb9f5fc627619a8b06cd6b871c462b1d70d3aa4"
   EXPECTED_EOSIO_SYSTEM_ABI_SHA256: "5545f53b6b2e407acb45c6d14e283866c451d8e47c567baeb74284a55c93c9e1"
-  EXPECTED_EOSIO_SYSTEM_WASM_SHA256: "743038a8dc8c928c610f4fdb8424d650bdcbc633510dd1edd2fde20f43ad8093"
+  EXPECTED_EOSIO_SYSTEM_WASM_SHA256: "6b22835d95938776abec7549df4ecb1b805a8d9f2a296c85013fec3db2a91e23"
 jobs:
   ubuntu-2204-build:
     name: Ubuntu 22.04 | Spring/Telos Zero build
