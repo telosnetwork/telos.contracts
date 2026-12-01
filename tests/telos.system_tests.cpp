@@ -748,6 +748,60 @@ BOOST_FIXTURE_TEST_CASE(missed_block_autokick_threshold_and_lifetime, eosio_syst
    BOOST_REQUIRE_LE(lifetime, last_missed + 60);
 } FC_LOG_AND_RETHROW()
 
+// A producer outside the candidate set still needs its period miss count
+// flushed at the next rotation boundary. Otherwise old misses can be charged
+// again if it returns to the schedule in a later period.
+BOOST_FIXTURE_TEST_CASE(excluded_producer_misses_reset_at_boundary, eosio_system_tester) try {
+   const asset large_asset = core_sym::from_string("80.0000");
+   create_account_with_resources( "missvoter111"_n, config::system_account_name, core_sym::from_string("1.0000"), false, large_asset, large_asset );
+
+   std::vector<account_name> producer_names;
+   for(uint8_t i = 0; i < 25; i++) producer_names.emplace_back(std::string("mprod") + toBase31(i));
+   setup_producer_accounts(producer_names);
+   for (const auto& p: producer_names) BOOST_REQUIRE_EQUAL(success(), regproducer(p));
+
+   transfer(config::system_account_name, "missvoter111"_n, core_sym::from_string("400000000.0000"), config::system_account_name);
+   BOOST_REQUIRE_EQUAL(success(), stake("missvoter111"_n, core_sym::from_string("150000000.0000"), core_sym::from_string("150000000.0000")));
+   BOOST_REQUIRE_EQUAL(success(), vote("missvoter111"_n, producer_names));
+   activate_network();
+   transfer(name("eosio"), name("exrsrv.tf"), core_sym::from_string("400000000.0000"), config::system_account_name);
+   produce_blocks(300);
+
+   const auto rows = get_gmetrics_state()["producers_metric"].get_array();
+   BOOST_REQUIRE_EQUAL(rows.size(), 21u);
+   const auto rotation = get_rotation_state();
+   const name bp_out = rotation["bp_currently_out"].as<name>();
+   const name sbp_in = rotation["sbp_currently_in"].as<name>();
+   name victim = name(0);
+   for (const auto& row: rows) {
+      const name candidate = row["bp_name"].as<name>();
+      if (candidate != bp_out && candidate != sbp_in) { victim = candidate; break; }
+   }
+   BOOST_REQUIRE_NE(victim, name(0));
+
+   uint32_t missed = 0;
+   for (uint32_t i = 0; i < 5000 && missed == 0; ++i) {
+      if (control->pending_block_producer() == victim) produce_block(fc::milliseconds(500 * 12));
+      else produce_block();
+      if (i % 100 == 0) missed = get_producer_info(victim)["missed_blocks_per_rotation"].as<uint32_t>();
+   }
+   BOOST_REQUIRE_GT(missed, 0u);
+   BOOST_REQUIRE_LT(missed, 648u);
+
+   BOOST_REQUIRE_EQUAL(success(), push_action(victim, "unregprod"_n, mvo()("producer", victim)));
+   produce_blocks(300);
+   const auto before = get_producer_info(victim);
+   const uint32_t carried = before["missed_blocks_per_rotation"].as<uint32_t>();
+   BOOST_REQUIRE_GT(carried, 0u);
+   const uint32_t lifetime_before = before["lifetime_missed_blocks"].as<uint32_t>();
+
+   produce_block(fc::seconds(13 * 3600));
+   produce_blocks(300);
+   const auto after = get_producer_info(victim);
+   BOOST_REQUIRE_EQUAL(0u, after["missed_blocks_per_rotation"].as<uint32_t>());
+   BOOST_REQUIRE_GE(after["lifetime_missed_blocks"].as<uint32_t>(), lifetime_before + carried);
+} FC_LOG_AND_RETHROW()
+
 // Regression for audit finding #4: getevmvote and setbpevmstat mutate consensus-relevant
 // producer vote weight (and, under Savanna, the finalizer set) / drive system-authored EVM
 // transactions. They were permissionless; they must require the system account's authority.
