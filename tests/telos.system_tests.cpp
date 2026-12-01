@@ -483,36 +483,38 @@ BOOST_FIXTURE_TEST_CASE(multi_producer_pay, eosio_system_tester, * boost::unit_t
       std::vector<std::pair<name, asset>> actual_payments;
       std::vector<asset> expected_payments;
 
-      int producer_count = 0;
-      int32_t index = 0;
-      for(const auto &prod : producer_infos) {
-         if(producer_count < paid_producer_amount && prod["is_active"].as<bool>()) {
-            index++;
-            BOOST_REQUIRE_EQUAL(0, prod["unpaid_blocks"].as<uint32_t>());
-            const fc::variant payout_info = get_payment_info(prod["owner"].as<name>());
+      // The vote index resolves ties among the standby producers. Collect the
+      // actual paid set instead of assuming std::sort resolves ties identically.
+      uint32_t paid_active = 0;
+      for (size_t producer_count = 0; producer_count < producer_infos.size(); ++producer_count) {
+         const auto& prod = producer_infos[producer_count];
+         const name owner = prod["owner"].as<name>();
+         BOOST_REQUIRE_EQUAL(0, prod["unpaid_blocks"].as<uint32_t>());
+         const fc::variant payout_info = get_payment_info(owner);
+         if (producer_count < 21) {
             BOOST_REQUIRE(!payout_info.is_null());
-            const asset payment = payout_info["pay"].as<asset>();
-            actual_payments.push_back({prod["owner"].as<name>(), payment});
-
-            // Calculate expected payment using contract's tiered multiplier formula
-            int64_t expected_pay = 0;
-            if (index <= 21) {
-               // Active BPs: shareValue * 2 * ((122-2*index)/100.0)
-               expected_pay = static_cast<int64_t>(shareValue * 2.0 * ((122.0 - 2.0 * index) / 100.0));
-            } else if (index >= 22 && index <= paid_producer_amount) {
-               // Standby BPs: ranks 22-25 receive the existing tiered weights.
-               expected_pay = static_cast<int64_t>(shareValue * ((164.0 - 2.0 * index) / 100.0));
-            }
-            expected_payments.push_back(asset(expected_pay, symbol{CORE_SYM}));
-         } else {
-            BOOST_REQUIRE_EQUAL(0, prod["unpaid_blocks"].as<uint32_t>());
-            const asset balance = get_balance(prod["owner"].as<name>());
-            BOOST_REQUIRE(get_payment_info(prod["owner"].as<name>()).is_null());
-            BOOST_REQUIRE_EQUAL(wasm_assert_msg("No payment exists for account"),
-                          push_action(prod["owner"].as<name>(), "claimrewards"_n, mvo()("owner", prod["owner"].as<name>())));
-            BOOST_REQUIRE_EQUAL(get_balance(prod["owner"].as<name>()), balance);
          }
-         producer_count++;
+         if (!payout_info.is_null()) {
+            BOOST_REQUIRE(prod["is_active"].as<bool>());
+            actual_payments.push_back({owner, payout_info["pay"].as<asset>()});
+            ++paid_active;
+         } else {
+            const asset balance = get_balance(owner);
+            BOOST_REQUIRE_EQUAL(wasm_assert_msg("No payment exists for account"),
+                                push_action(owner, "claimrewards"_n, mvo()("owner", owner)));
+            BOOST_REQUIRE_EQUAL(get_balance(owner), balance);
+         }
+      }
+      BOOST_REQUIRE_EQUAL(paid_active, paid_producer_amount);
+
+      for (int32_t index = 1; index <= paid_producer_amount; ++index) {
+         int64_t expected_pay = 0;
+         if (index <= 21) {
+            expected_pay = static_cast<int64_t>(shareValue * 2.0 * ((122.0 - 2.0 * index) / 100.0));
+         } else {
+            expected_pay = static_cast<int64_t>(shareValue * ((164.0 - 2.0 * index) / 100.0));
+         }
+         expected_payments.push_back(asset(expected_pay, symbol{CORE_SYM}));
       }
 
       // Sort both actual and expected payments by amount (descending)
