@@ -4,7 +4,6 @@
 #include <eosio.tedp/eosio.tedp.hpp>
 #include <delphioracle/delphioracle.hpp>
 #include "system_kick.cpp"
-#define MAX_PRODUCERS 35     // revised for TEDP 2 Phase 2, also set in system_rotation.cpp, change in both places
 // TELOS END
 
 namespace eosiosystem {
@@ -360,39 +359,19 @@ namespace eosiosystem {
             _gstate.last_pervote_bucket_fill = ct;
         }
 
-        //sort producers table
-        auto sortedprods = _producers.get_index<"prototalvote"_n>();
-
-        //calculate shares, based on MAX_PRODUCERS
-        uint32_t activecount = 0;
-
-        for (const auto &prod : sortedprods)
-        {
-            if (prod.active() && activecount < MAX_PRODUCERS)   //only count activated producers
-                activecount++;
-            else
-                break;
+        // Preserve existing active-producer pay eligibility, including zero votes.
+        // Use exactly the same capped set for the denominator and payment rows.
+        const auto paid_producers = get_producer_candidates(false);
+        const uint32_t activecount = paid_producers.size();
+        if (activecount == 0) {
+            return;
         }
 
         // the multiplier is applied to the shares, and the shares are then multiplied by the share value
         // the share value is the total amount of the perblock bucket divided by the sum of the multipliers
-        // the sum of the multipliers is the sum of the multipliers for the active producers and the standby producers
-        // The multipliers for the active producers are 1.2, 1.18, ... , 0.82, 0.8 each multiplied by 2, and for the standby producers are 1.2, 1.18, ... , 0.82, 0.8 each multiplied by 1
-        // The multipliers forms a arithmetic sequence with a common difference of -0.02
-        // The sum of arithmetic sequence is given by n/2 * (2 * first term + (n-1) * common difference)
-        // If activecount <= 21, then the sum of the multipliers is given by (activecount)/2 * (2 * 1.2 + (activecount-1) * -0.02) * 2
-        // If activecount > 21, then the sum of the multipliers is given by 42 + ((activecount-21)/2) * (2 * 1.2 + (activecount-22) * -0.02)
-        // 42 is the sum of the multipliers for the first 21 active producers
-        // The sum_of_multipliers are as follows:
-        // activecount = 1: 2.4
-        // activecount = 2: 4.76
-        // activecount = 3: 7.08
-        // ...
-        // activecount = 21: 42
-        // activecount = 22: 43.2
-        // ...
-        // activecount = 35: 56.98
-        // Use double division to avoid integer truncation for odd counts
+        // Keep the full producer bucket unchanged and divide it by the weights
+        // of the eligible producers: 21 active and up to four paid standbys.
+        // Each tier's weights form an arithmetic sequence with step -0.02.
         double sum_of_multipliers = activecount <= 21 
             ? ((activecount / 2.0) * (2.0 * 1.2 - (activecount - 1) * 0.02) * 2.0) 
             : (42.0 + ((activecount - 21) / 2.0) * (2.0 * 1.2 - (activecount - 22) * 0.02));
@@ -400,10 +379,8 @@ namespace eosiosystem {
         double shareValue = (double(_gstate.perblock_bucket) / sum_of_multipliers);
         int32_t index = 0;
 
-        for (const auto &prod : sortedprods) {
-
-            if (!prod.active()) //skip inactive producers
-                continue;
+        for (const auto &producer : paid_producers) {
+            const auto& prod = _producers.get(producer.value);
 
             int64_t pay_amount = 0;
             index++;
@@ -411,8 +388,8 @@ namespace eosiosystem {
             if (index <= 21) {
                 // Applying tiered BP pay multiplier for active BPs (rank 1st until 21st) [1.2, 1.18, ... , 0.82, 0.8] multiplied by 2
                 pay_amount = static_cast<int64_t>(shareValue * 2.0 * ((122.0 - 2.0 * index) / 100.0));
-            } else if (index >= 22 && index <= MAX_PRODUCERS) {
-                // Applying tiered BP pay multiplier for standby BPs (rank 22nd until 35th) [1.2, 1.18, ... , 0.96, 0.94] multiplied by 1
+            } else if (index >= 22 && index <= max_paid_producers) {
+                // Applying tiered BP pay multiplier for paid standby ranks 22-25.
                 pay_amount = static_cast<int64_t>(shareValue * ((164.0 - 2.0 * index) / 100.0));
             } else 
                 break;
