@@ -337,6 +337,8 @@ BOOST_FIXTURE_TEST_CASE( keyed_shortage_still_closes_missed_block_window, finali
    // Schedule proposals remain blocked by the keyed shortage, while the
    // accounting boundary still advances and flushes the missed-block count.
    BOOST_REQUIRE_NE( before_rotation_time, after["last_rotation_time"].as_string() );
+   BOOST_REQUIRE_EQUAL( true, victim_after["is_active"].as<bool>() );
+   BOOST_REQUIRE_EQUAL( 0u, victim_after["times_kicked"].as<uint32_t>() );
    BOOST_REQUIRE_EQUAL( 0u, victim_after["missed_blocks_per_rotation"].as<uint32_t>() );
    BOOST_REQUIRE_GE( victim_after["lifetime_missed_blocks"].as<uint32_t>(), lifetime_before + missed );
    const auto policy = get_last_prop_finalizers();
