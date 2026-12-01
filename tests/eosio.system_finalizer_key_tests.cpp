@@ -307,8 +307,11 @@ BOOST_FIXTURE_TEST_CASE( keyed_shortage_still_closes_missed_block_window, finali
       "keylessproda"_n, "keylessprodb"_n, "keylessprodc"_n,
       "keylessprodd"_n, "keylessprode"_n
    };
-   setup_producer_accounts( keyless, core_sym::from_string("100.0000") );
-   for( const auto& p : keyless ) BOOST_REQUIRE_EQUAL( success(), regproducer( p ) );
+   setup_producer_accounts( keyless, core_sym::from_string("10.0000") );
+   for( const auto& p : keyless ) {
+      BOOST_REQUIRE_EQUAL( success(), buyrambytes( config::system_account_name, p, 16 * 1024 ) );
+      BOOST_REQUIRE_EQUAL( success(), regproducer( p ) );
+   }
 
    std::vector<account_name> voted( scheduled.begin(), scheduled.begin() + 20 );
    voted.insert( voted.end(), keyless.begin(), keyless.end() );
@@ -351,8 +354,11 @@ BOOST_FIXTURE_TEST_CASE( keyed_shortage_retries_next_standby_without_second_rese
    std::vector<account_name> standbys = {
       "spareproda"_n, "spareprodb"_n, "spareprodc"_n, "spareprodd"_n
    };
-   setup_producer_accounts( standbys, core_sym::from_string("100.0000") );
-   for( const auto& p : standbys ) BOOST_REQUIRE_EQUAL( success(), regproducer(p) );
+   setup_producer_accounts( standbys, core_sym::from_string("10.0000") );
+   for( const auto& p : standbys ) {
+      BOOST_REQUIRE_EQUAL( success(), buyrambytes( config::system_account_name, p, 16 * 1024 ) );
+      BOOST_REQUIRE_EQUAL( success(), regproducer(p) );
+   }
    std::vector<account_name> paid( scheduled.begin(), scheduled.end() );
    paid.insert( paid.end(), standbys.begin(), standbys.end() );
    BOOST_REQUIRE_EQUAL( success(), vote( "alice1111111"_n, paid ) );
@@ -376,8 +382,11 @@ BOOST_FIXTURE_TEST_CASE( keyed_shortage_retries_next_standby_without_second_rese
       "keylessproda"_n, "keylessprodb"_n, "keylessprodc"_n,
       "keylessprodd"_n, "keylessprode"_n
    };
-   setup_producer_accounts( keyless, core_sym::from_string("100.0000") );
-   for( const auto& p : keyless ) BOOST_REQUIRE_EQUAL( success(), regproducer(p) );
+   setup_producer_accounts( keyless, core_sym::from_string("10.0000") );
+   for( const auto& p : keyless ) {
+      BOOST_REQUIRE_EQUAL( success(), buyrambytes( config::system_account_name, p, 16 * 1024 ) );
+      BOOST_REQUIRE_EQUAL( success(), regproducer(p) );
+   }
    std::vector<account_name> shortage_vote( scheduled.begin(), scheduled.begin() + 20 );
    shortage_vote.insert( shortage_vote.end(), keyless.begin(), keyless.end() );
    BOOST_REQUIRE_EQUAL( success(), vote( "alice1111111"_n, shortage_vote ) );
