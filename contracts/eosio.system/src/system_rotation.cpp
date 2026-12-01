@@ -5,7 +5,6 @@
 #define ONE_HOUR_US 900000000       // debug version
 #define SIX_MINUTES_US 360000000    // debug version
 #define TWELVE_MINUTES_US 720000000 // debug version
-#define MAX_PRODUCERS 35     // revised for TEDP 2 Phase 2, also set in producer_pay.cpp, change in both places
 #define TOP_PRODUCERS 21
 #define MAX_VOTE_PRODUCERS 30
 
@@ -106,7 +105,7 @@ std::vector<producer_location_pair> system_contract::check_rotation_state( std::
 
         if(total_active_voted_prods <= TOP_PRODUCERS) {
           _grotation.bp_out_index = TOP_PRODUCERS;
-          _grotation.sbp_in_index = MAX_PRODUCERS+1;
+          _grotation.sbp_in_index = max_paid_producers+1;
         }
       };
 
@@ -148,7 +147,7 @@ std::vector<producer_location_pair> system_contract::check_rotation_state( std::
 
           if(it_bp == prods.end() || it_sbp == prods.end()) {
               clear_rotation();
-          } else if (!is_in_range(_bp_index, 0, TOP_PRODUCERS) || !is_in_range(_sbp_index, TOP_PRODUCERS, MAX_PRODUCERS)) {
+          } else if (!is_in_range(_bp_index, 0, TOP_PRODUCERS) || !is_in_range(_sbp_index, TOP_PRODUCERS, max_paid_producers)) {
               clear_rotation();
           }
         }
