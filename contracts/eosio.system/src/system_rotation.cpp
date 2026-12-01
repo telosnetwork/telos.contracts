@@ -87,6 +87,18 @@ void system_contract::restart_missed_blocks_per_rotation(
       });
     }
   }
+
+  // A producer can leave the capped candidate set while still carrying misses
+  // from this rotation window. Flush those rows at the boundary as well, so a
+  // later return to the schedule cannot combine misses from separate windows.
+  // Candidate rows were already cleared above; preserve their strike decay.
+  for (auto pitr = _producers.begin(); pitr != _producers.end(); ++pitr) {
+    if (pitr->missed_blocks_per_rotation == 0) continue;
+    _producers.modify(pitr, same_payer, [&](auto& p) {
+      p.lifetime_missed_blocks += p.missed_blocks_per_rotation;
+      p.missed_blocks_per_rotation = 0;
+    });
+  }
 }
 
  bool system_contract::is_in_range(int32_t index, int32_t low_bound, int32_t up_bound) {
