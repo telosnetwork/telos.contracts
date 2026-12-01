@@ -307,7 +307,7 @@ BOOST_FIXTURE_TEST_CASE( keyed_shortage_still_closes_missed_block_window, finali
       "keylessproda"_n, "keylessprodb"_n, "keylessprodc"_n,
       "keylessprodd"_n, "keylessprode"_n
    };
-   setup_producer_accounts( keyless );
+   setup_producer_accounts( keyless, core_sym::from_string("10.0000") );
    for( const auto& p : keyless ) BOOST_REQUIRE_EQUAL( success(), regproducer( p ) );
 
    std::vector<account_name> voted( scheduled.begin(), scheduled.begin() + 20 );
