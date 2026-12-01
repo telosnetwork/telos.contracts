@@ -315,15 +315,30 @@ BOOST_FIXTURE_TEST_CASE( keyed_shortage_still_closes_missed_block_window, finali
    BOOST_REQUIRE_EQUAL( success(), vote( "alice1111111"_n, voted ) );
    produce_blocks( 250 );
 
+   const auto metrics = get_gmetrics_state()["producers_metric"].get_array();
+   BOOST_REQUIRE_EQUAL( metrics.size(), scheduled.size() );
+   const name victim = metrics.front()["bp_name"].as<name>();
+   uint32_t missed = 0;
+   for( uint32_t i = 0; i < 5000 && missed == 0; ++i ) {
+      if( control->pending_block_producer() == victim ) produce_block( fc::milliseconds( 500 * 12 ) );
+      else produce_block();
+      if( i % 100 == 0 ) missed = get_producer_info(victim)["missed_blocks_per_rotation"].as<uint32_t>();
+   }
+   BOOST_REQUIRE_GT( missed, 0u );
+   BOOST_REQUIRE_LT( missed, 648u );
+   const uint32_t lifetime_before = get_producer_info(victim)["lifetime_missed_blocks"].as<uint32_t>();
+
    const auto before = get_rotation_state();
    const auto before_rotation_time = before["last_rotation_time"].as_string();
    produce_block( fc::hours( 13 ) );
-   produce_blocks( 250 );
    const auto after = get_rotation_state();
+   const auto victim_after = get_producer_info(victim);
 
    // Schedule proposals remain blocked by the keyed shortage, while the
-   // accounting boundary must continue to advance every twelve hours.
+   // accounting boundary still advances and flushes the missed-block count.
    BOOST_REQUIRE_NE( before_rotation_time, after["last_rotation_time"].as_string() );
+   BOOST_REQUIRE_EQUAL( 0u, victim_after["missed_blocks_per_rotation"].as<uint32_t>() );
+   BOOST_REQUIRE_GE( victim_after["lifetime_missed_blocks"].as<uint32_t>(), lifetime_before + missed );
    const auto policy = get_last_prop_finalizers();
    BOOST_REQUIRE_EQUAL( policy["last_proposed_finalizers"].get_array().size(), scheduled.size() );
 } FC_LOG_AND_RETHROW()
