@@ -1,4 +1,5 @@
 #include <boost/test/unit_test.hpp>
+#include <fc/crypto/bls_private_key.hpp>
 
 #include "eosio.system_tester.hpp"
 
@@ -72,15 +73,6 @@ BOOST_FIXTURE_TEST_CASE(zero_vote_inactive_row_preserves_pay_bucket,
    BOOST_TEST(funded - assigned < 25);
 } FC_LOG_AND_RETHROW()
 
-BOOST_AUTO_TEST_SUITE_END()
-
-#include <boost/test/unit_test.hpp>
-#include <fc/crypto/bls_private_key.hpp>
-
-#include "eosio.system_tester.hpp"
-
-using namespace eosio_system;
-
 struct standby4_finalizer_proof_tester : eosio_system_tester {
    static fc::crypto::blslib::bls_private_key new_bls_key() {
       return fc::crypto::blslib::bls_private_key::generate();
@@ -124,8 +116,6 @@ struct standby4_finalizer_proof_tester : eosio_system_tester {
       return push_action(config::system_account_name, "switchtosvnn"_n, mvo());
    }
 };
-
-BOOST_AUTO_TEST_SUITE(telos_standby4_audit_regressions)
 
 BOOST_FIXTURE_TEST_CASE(delfinkey_excludes_unpaid_replacement,
                         standby4_finalizer_proof_tester) try {
