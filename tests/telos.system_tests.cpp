@@ -183,6 +183,62 @@ BOOST_FIXTURE_TEST_CASE(rotation_clears_when_standby_moves_into_top_21, eosio_sy
    BOOST_REQUIRE_EQUAL(active_schedule.size(), scheduled_producers.size());
 } FC_LOG_AND_RETHROW()
 
+BOOST_FIXTURE_TEST_CASE(rotation_excludes_unpaid_standbys, eosio_system_tester) try {
+   const asset large_asset = core_sym::from_string("80.0000");
+   create_account_with_resources("rotvoter2222"_n, config::system_account_name,
+                                 core_sym::from_string("1.0000"), false, large_asset, large_asset);
+   create_account_with_resources("rotvoter3333"_n, config::system_account_name,
+                                 core_sym::from_string("1.0000"), false, large_asset, large_asset);
+
+   std::vector<account_name> producer_names;
+   const std::string root("xprod");
+   for (uint8_t i = 0; i < 26; i++) {
+      producer_names.emplace_back(root + toBase31(i));
+   }
+   setup_producer_accounts(producer_names);
+   for (const auto& producer : producer_names) {
+      BOOST_REQUIRE_EQUAL(success(), regproducer(producer));
+   }
+
+   transfer(config::system_account_name, "rotvoter2222"_n,
+            core_sym::from_string("400000000.0000"), config::system_account_name);
+   BOOST_REQUIRE_EQUAL(success(), stake("rotvoter2222"_n,
+                                       core_sym::from_string("150000000.0000"),
+                                       core_sym::from_string("150000000.0000")));
+   BOOST_REQUIRE_EQUAL(success(), vote("rotvoter2222"_n,
+                                      vector<name>(producer_names.begin(), producer_names.begin() + 25)));
+
+   transfer(config::system_account_name, "rotvoter3333"_n,
+            core_sym::from_string("2000000.0000"), config::system_account_name);
+   BOOST_REQUIRE_EQUAL(success(), stake("rotvoter3333"_n,
+                                       core_sym::from_string("500000.0000"),
+                                       core_sym::from_string("500000.0000")));
+   BOOST_REQUIRE_EQUAL(success(), vote("rotvoter3333"_n, vector<name>{producer_names.back()}));
+
+   activate_network();
+   produce_blocks(250);
+
+   std::set<name> seen_standbys;
+   for (int cycle = 0; cycle < 6; cycle++) {
+      auto rotation = get_rotation_state();
+      const name standby = rotation["sbp_currently_in"].as<name>();
+      BOOST_REQUIRE_NE(name(0), standby);
+      BOOST_REQUIRE(std::find(producer_names.begin() + 21, producer_names.begin() + 25, standby)
+                    != producer_names.begin() + 25);
+      BOOST_REQUIRE_NE(producer_names.back(), standby);
+      seen_standbys.insert(standby);
+
+      const auto schedule = control->head_block_state_legacy()->active_schedule.producers;
+      for (const auto& producer : schedule) {
+         BOOST_REQUIRE_NE(producer_names.back(), producer.producer_name);
+      }
+
+      produce_block(fc::hours(13));
+      produce_blocks(250);
+   }
+   BOOST_REQUIRE_EQUAL(seen_standbys.size(), 4u);
+} FC_LOG_AND_RETHROW()
+
 BOOST_FIXTURE_TEST_CASE(producer_pay, eosio_system_tester, * boost::unit_test::tolerance(1e-10)) try {
    const double usecs_per_year  = 52 * 7 * 24 * 3600 * 1000000ll;
    const double secs_per_year   = 52 * 7 * 24 * 3600;
@@ -295,6 +351,7 @@ BOOST_FIXTURE_TEST_CASE(multi_producer_pay, eosio_system_tester, * boost::unit_t
    const double usecs_per_year  = 52 * 7 * 24 * 3600 * 1000000ll;
    const double secs_per_year   = 52 * 7 * 24 * 3600;
    const int producer_amount = MAX_PRODUCERS;
+   const int paid_producer_amount = 25;
 
    std::vector<account_name> producer_names;
    {
@@ -407,7 +464,7 @@ BOOST_FIXTURE_TEST_CASE(multi_producer_pay, eosio_system_tester, * boost::unit_t
       // Count active producers (matching contract logic)
       uint32_t activecount = 0;
       for (const auto &prod : producer_infos) {
-         if (prod["is_active"].as<bool>() && activecount < MAX_PRODUCERS) {
+         if (prod["is_active"].as<bool>() && activecount < paid_producer_amount) {
             activecount++;
          } else {
             break;
@@ -415,7 +472,7 @@ BOOST_FIXTURE_TEST_CASE(multi_producer_pay, eosio_system_tester, * boost::unit_t
       }
 
       // Calculate sum_of_multipliers using contract's formula
-      double sum_of_multipliers = activecount <= 21 
+      double sum_of_multipliers = activecount <= 21
          ? ((activecount / 2.0) * (2.0 * 1.2 - (activecount - 1) * 0.02) * 2.0) 
          : (42.0 + ((activecount - 21) / 2.0) * (2.0 * 1.2 - (activecount - 22) * 0.02));
 
@@ -429,7 +486,7 @@ BOOST_FIXTURE_TEST_CASE(multi_producer_pay, eosio_system_tester, * boost::unit_t
       int producer_count = 0;
       int32_t index = 0;
       for(const auto &prod : producer_infos) {
-         if(producer_count < producer_amount && prod["is_active"].as<bool>()) {
+         if(producer_count < paid_producer_amount && prod["is_active"].as<bool>()) {
             index++;
             BOOST_REQUIRE_EQUAL(0, prod["unpaid_blocks"].as<uint32_t>());
             const fc::variant payout_info = get_payment_info(prod["owner"].as<name>());
@@ -442,8 +499,8 @@ BOOST_FIXTURE_TEST_CASE(multi_producer_pay, eosio_system_tester, * boost::unit_t
             if (index <= 21) {
                // Active BPs: shareValue * 2 * ((122-2*index)/100.0)
                expected_pay = static_cast<int64_t>(shareValue * 2.0 * ((122.0 - 2.0 * index) / 100.0));
-            } else if (index >= 22 && index <= MAX_PRODUCERS) {
-               // Standby BPs: shareValue * ((164-2*index)/100.0)
+            } else if (index >= 22 && index <= paid_producer_amount) {
+               // Standby BPs: ranks 22-25 receive the existing tiered weights.
                expected_pay = static_cast<int64_t>(shareValue * ((164.0 - 2.0 * index) / 100.0));
             }
             expected_payments.push_back(asset(expected_pay, symbol{CORE_SYM}));
@@ -469,10 +526,17 @@ BOOST_FIXTURE_TEST_CASE(multi_producer_pay, eosio_system_tester, * boost::unit_t
                 });
 
       // Compare sorted payments
+      BOOST_REQUIRE_EQUAL(actual_payments.size(), paid_producer_amount);
       BOOST_REQUIRE_EQUAL(actual_payments.size(), expected_payments.size());
       for(size_t i = 0; i < actual_payments.size(); ++i) {
          BOOST_REQUIRE_EQUAL(actual_payments[i].second, expected_payments[i]);
       }
+
+      int64_t total_paid = 0;
+      for (const auto& payment_pair : actual_payments) {
+         total_paid += payment_pair.second.get_amount();
+      }
+      BOOST_REQUIRE_EQUAL(initial_perblock_bucket + to_producers - perblock_bucket, total_paid);
 
       // Claim rewards for all producers
       for(const auto& payment_pair : actual_payments) {
