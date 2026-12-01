@@ -345,4 +345,68 @@ BOOST_FIXTURE_TEST_CASE( keyed_shortage_still_closes_missed_block_window, finali
    BOOST_REQUIRE_EQUAL( policy["last_proposed_finalizers"].get_array().size(), scheduled.size() );
 } FC_LOG_AND_RETHROW()
 
+
+BOOST_FIXTURE_TEST_CASE( keyed_shortage_retries_next_standby_without_second_reset, finalizer_key_tester ) try {
+   const auto scheduled = active_and_vote_producers();
+   std::vector<account_name> standbys = {
+      "spareproda"_n, "spareprodb"_n, "spareprodc"_n, "spareprodd"_n
+   };
+   setup_producer_accounts( standbys, core_sym::from_string("10.0000") );
+   for( const auto& p : standbys ) BOOST_REQUIRE_EQUAL( success(), regproducer(p) );
+   std::vector<account_name> paid( scheduled.begin(), scheduled.end() );
+   paid.insert( paid.end(), standbys.begin(), standbys.end() );
+   BOOST_REQUIRE_EQUAL( success(), vote( "alice1111111"_n, paid ) );
+   produce_blocks( 250 );
+
+   for( const auto& p : paid ) {
+      const auto key = new_bls_key();
+      BOOST_REQUIRE_EQUAL( success(),
+                           regfinkey( p, key.get_public_key().to_string(), key.proof_of_possession().to_string() ) );
+   }
+   BOOST_REQUIRE_EQUAL( success(), switchtosvnn( config::system_account_name ) );
+   produce_blocks( 250 );
+   produce_block( fc::hours( 13 ) );
+   produce_blocks( 250 );
+   const auto saved = get_rotation_state();
+   const uint32_t old_standby_index = saved["sbp_in_index"].as<uint32_t>();
+   BOOST_REQUIRE_GE( old_standby_index, 21u );
+   BOOST_REQUIRE_LE( old_standby_index, 24u );
+
+   std::vector<account_name> keyless = {
+      "keylessproda"_n, "keylessprodb"_n, "keylessprodc"_n,
+      "keylessprodd"_n, "keylessprode"_n
+   };
+   setup_producer_accounts( keyless, core_sym::from_string("10.0000") );
+   for( const auto& p : keyless ) BOOST_REQUIRE_EQUAL( success(), regproducer(p) );
+   std::vector<account_name> shortage_vote( scheduled.begin(), scheduled.begin() + 20 );
+   shortage_vote.insert( shortage_vote.end(), keyless.begin(), keyless.end() );
+   BOOST_REQUIRE_EQUAL( success(), vote( "alice1111111"_n, shortage_vote ) );
+   produce_blocks( 250 );
+   produce_block( fc::hours( 13 ) );
+   const auto shortage = get_rotation_state();
+   BOOST_REQUIRE_EQUAL( old_standby_index, shortage["sbp_in_index"].as<uint32_t>() );
+   BOOST_REQUIRE_NE( 0u, shortage["bp_out_index"].as<uint32_t>() & (uint32_t(1) << 31) );
+
+   // Restore the original 25 keyed candidates before the new 12-hour
+   // accounting window expires. The postponed pair advances immediately,
+   // preserving the old standby cursor without closing that window twice.
+   BOOST_REQUIRE_EQUAL( success(), vote( "alice1111111"_n, paid ) );
+   produce_blocks( 250 );
+   const auto recovered = get_rotation_state();
+   const uint32_t expected_index = old_standby_index == 24 ? 21 : old_standby_index + 1;
+   BOOST_REQUIRE_EQUAL( expected_index, recovered["sbp_in_index"].as<uint32_t>() );
+   BOOST_REQUIRE_EQUAL( 0u, recovered["bp_out_index"].as<uint32_t>() & (uint32_t(1) << 31) );
+   BOOST_REQUIRE_EQUAL( shortage["last_rotation_time"].as_string(),
+                        recovered["last_rotation_time"].as_string() );
+   BOOST_REQUIRE_EQUAL( standbys[expected_index - 21], recovered["sbp_currently_in"].as<name>() );
+   const auto policy = get_last_prop_finalizers();
+   bool found_next_standby = false;
+   for( const auto& fin : policy["last_proposed_finalizers"].get_array() ) {
+      if( fin["fin_authority"]["description"].as_string() == standbys[expected_index - 21].to_string() ) {
+         found_next_standby = true;
+      }
+   }
+   BOOST_REQUIRE( found_next_standby );
+} FC_LOG_AND_RETHROW()
+
 BOOST_AUTO_TEST_SUITE_END()
