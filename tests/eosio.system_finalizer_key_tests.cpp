@@ -289,4 +289,43 @@ BOOST_FIXTURE_TEST_CASE( keyless_paid_standby_does_not_admit_unpaid_rank26, fina
    }
 } FC_LOG_AND_RETHROW()
 
+
+BOOST_FIXTURE_TEST_CASE( keyed_shortage_still_closes_missed_block_window, finalizer_key_tester ) try {
+   const auto scheduled = active_and_vote_producers();
+   for( const auto& p : scheduled ) {
+      const auto key = new_bls_key();
+      BOOST_REQUIRE_EQUAL( success(),
+                           regfinkey( p, key.get_public_key().to_string(), key.proof_of_possession().to_string() ) );
+   }
+   BOOST_REQUIRE_EQUAL( success(), switchtosvnn( config::system_account_name ) );
+   produce_blocks( 250 );
+
+   // Five new, keyless producers take paid ranks in the raw top25. The
+   // existing 21-seat schedule remains active, but only 20 candidates can
+   // enter a new Savanna schedule. No unpaid rank may fill the shortage.
+   std::vector<account_name> keyless = {
+      "keylessproda"_n, "keylessprodb"_n, "keylessprodc"_n,
+      "keylessprodd"_n, "keylessprode"_n
+   };
+   setup_producer_accounts( keyless );
+   for( const auto& p : keyless ) BOOST_REQUIRE_EQUAL( success(), regproducer( p ) );
+
+   std::vector<account_name> voted( scheduled.begin(), scheduled.begin() + 20 );
+   voted.insert( voted.end(), keyless.begin(), keyless.end() );
+   BOOST_REQUIRE_EQUAL( success(), vote( "alice1111111"_n, voted ) );
+   produce_blocks( 250 );
+
+   const auto before = get_rotation_state();
+   const auto before_rotation_time = before["last_rotation_time"].as_string();
+   produce_block( fc::hours( 13 ) );
+   produce_blocks( 250 );
+   const auto after = get_rotation_state();
+
+   // Schedule proposals remain blocked by the keyed shortage, while the
+   // accounting boundary must continue to advance every twelve hours.
+   BOOST_REQUIRE_NE( before_rotation_time, after["last_rotation_time"].as_string() );
+   const auto policy = get_last_prop_finalizers();
+   BOOST_REQUIRE_EQUAL( policy["last_proposed_finalizers"].get_array().size(), scheduled.size() );
+} FC_LOG_AND_RETHROW()
+
 BOOST_AUTO_TEST_SUITE_END()
