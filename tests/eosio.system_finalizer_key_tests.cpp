@@ -250,4 +250,172 @@ BOOST_FIXTURE_TEST_CASE( delfinkey_blocked_for_active_producer_under_savanna, fi
    BOOST_REQUIRE_EQUAL( success(), delfinkey( victim, victim_pub ) );
 } FC_LOG_AND_RETHROW()
 
+BOOST_FIXTURE_TEST_CASE( keyless_paid_standby_does_not_admit_unpaid_rank26, finalizer_key_tester ) try {
+   const asset large_asset = core_sym::from_string("80.0000");
+   create_account_with_resources("keyvoter2222"_n, config::system_account_name,
+                                 core_sym::from_string("1.0000"), false, large_asset, large_asset);
+   create_account_with_resources("keyvoter3333"_n, config::system_account_name,
+                                 core_sym::from_string("1.0000"), false, large_asset, large_asset);
+   std::vector<account_name> producers;
+   for (uint8_t i = 0; i < 26; ++i) producers.emplace_back(std::string("kprod") + toBase31(i));
+   setup_producer_accounts(producers);
+   for (const auto& producer : producers) BOOST_REQUIRE_EQUAL(success(), regproducer(producer));
+   transfer(config::system_account_name, "keyvoter2222"_n,
+            core_sym::from_string("400000000.0000"), config::system_account_name);
+   BOOST_REQUIRE_EQUAL(success(), stake("keyvoter2222"_n, core_sym::from_string("150000000.0000"), core_sym::from_string("150000000.0000")));
+   BOOST_REQUIRE_EQUAL(success(), vote("keyvoter2222"_n, vector<name>(producers.begin(), producers.begin()+25)));
+   transfer(config::system_account_name, "keyvoter3333"_n,
+            core_sym::from_string("2000000.0000"), config::system_account_name);
+   BOOST_REQUIRE_EQUAL(success(), stake("keyvoter3333"_n, core_sym::from_string("500000.0000"), core_sym::from_string("500000.0000")));
+   BOOST_REQUIRE_EQUAL(success(), vote("keyvoter3333"_n, vector<name>{producers.back()}));
+   activate_network();
+   produce_blocks(250);
+   for (size_t i=0; i<producers.size(); ++i) {
+      if (i==24) continue; // Paid rank25 has no finalizer key; rank26 does.
+      const auto key=new_bls_key();
+      BOOST_REQUIRE_EQUAL(success(), regfinkey(producers[i], key.get_public_key().to_string(), key.proof_of_possession().to_string()));
+   }
+   BOOST_REQUIRE_EQUAL(success(), switchtosvnn(config::system_account_name));
+   produce_blocks(10);
+   for (int cycle=0; cycle<6; ++cycle) {
+      produce_block(fc::hours(13));
+      produce_blocks(250);
+      const auto rotation=get_rotation_state();
+      BOOST_REQUIRE_NE(producers.back(), rotation["sbp_currently_in"].as<name>());
+      const auto policy=get_last_prop_finalizers();
+      for (const auto& fin : policy["last_proposed_finalizers"].get_array()) {
+         BOOST_REQUIRE_NE(producers.back().to_string(), fin["fin_authority"]["description"].as_string());
+      }
+   }
+} FC_LOG_AND_RETHROW()
+
+
+BOOST_FIXTURE_TEST_CASE( keyed_shortage_still_closes_missed_block_window, finalizer_key_tester ) try {
+   const auto scheduled = active_and_vote_producers();
+   for( const auto& p : scheduled ) {
+      const auto key = new_bls_key();
+      BOOST_REQUIRE_EQUAL( success(),
+                           regfinkey( p, key.get_public_key().to_string(), key.proof_of_possession().to_string() ) );
+   }
+   BOOST_REQUIRE_EQUAL( success(), switchtosvnn( config::system_account_name ) );
+   produce_blocks( 250 );
+
+   // Five new, keyless producers take paid ranks in the raw top25. The
+   // existing 21-seat schedule remains active, but only 20 candidates can
+   // enter a new Savanna schedule. No unpaid rank may fill the shortage.
+   std::vector<account_name> keyless = {
+      "keylessproda"_n, "keylessprodb"_n, "keylessprodc"_n,
+      "keylessprodd"_n, "keylessprode"_n
+   };
+   setup_producer_accounts( keyless, core_sym::from_string("1000.0000") );
+   for( const auto& p : keyless ) {
+      BOOST_REQUIRE_EQUAL( success(), buyrambytes( config::system_account_name, p, 16 * 1024 ) );
+      BOOST_REQUIRE_EQUAL( success(), regproducer( p ) );
+   }
+
+   std::vector<account_name> voted( scheduled.begin(), scheduled.begin() + 20 );
+   voted.insert( voted.end(), keyless.begin(), keyless.end() );
+   BOOST_REQUIRE_EQUAL( success(), vote( "alice1111111"_n, voted ) );
+   produce_blocks( 250 );
+
+   const auto metrics = get_gmetrics_state()["producers_metric"].get_array();
+   BOOST_REQUIRE_EQUAL( metrics.size(), scheduled.size() );
+   const name victim = metrics.front()["bp_name"].as<name>();
+   uint32_t missed = 0;
+   for( uint32_t i = 0; i < 5000 && missed == 0; ++i ) {
+      if( control->pending_block_producer() == victim ) produce_block( fc::milliseconds( 500 * 12 ) );
+      else produce_block();
+      if( i % 100 == 0 ) missed = get_producer_info(victim)["missed_blocks_per_rotation"].as<uint32_t>();
+   }
+   BOOST_REQUIRE_GT( missed, 0u );
+   BOOST_REQUIRE_LT( missed, 648u );
+   const uint32_t lifetime_before = get_producer_info(victim)["lifetime_missed_blocks"].as<uint32_t>();
+
+   const auto before = get_rotation_state();
+   const auto before_rotation_time = before["last_rotation_time"].as_string();
+   produce_block( fc::hours( 13 ) );
+   const auto after = get_rotation_state();
+   const auto victim_after = get_producer_info(victim);
+
+   // Schedule proposals remain blocked by the keyed shortage, while the
+   // accounting boundary still advances and flushes the missed-block count.
+   BOOST_REQUIRE_NE( before_rotation_time, after["last_rotation_time"].as_string() );
+   BOOST_REQUIRE_EQUAL( true, victim_after["is_active"].as<bool>() );
+   BOOST_REQUIRE_EQUAL( 0u, victim_after["times_kicked"].as<uint32_t>() );
+   BOOST_REQUIRE_EQUAL( 0u, victim_after["missed_blocks_per_rotation"].as<uint32_t>() );
+   BOOST_REQUIRE_GE( victim_after["lifetime_missed_blocks"].as<uint32_t>(), lifetime_before + missed );
+   const auto policy = get_last_prop_finalizers();
+   BOOST_REQUIRE_EQUAL( policy["last_proposed_finalizers"].get_array().size(), scheduled.size() );
+} FC_LOG_AND_RETHROW()
+
+
+BOOST_FIXTURE_TEST_CASE( keyed_shortage_retries_next_standby_without_second_reset, finalizer_key_tester ) try {
+   const auto scheduled = active_and_vote_producers();
+   std::vector<account_name> standbys = {
+      "spareproda"_n, "spareprodb"_n, "spareprodc"_n, "spareprodd"_n
+   };
+   setup_producer_accounts( standbys, core_sym::from_string("1000.0000") );
+   for( const auto& p : standbys ) {
+      BOOST_REQUIRE_EQUAL( success(), buyrambytes( config::system_account_name, p, 16 * 1024 ) );
+      BOOST_REQUIRE_EQUAL( success(), regproducer(p) );
+   }
+   std::vector<account_name> paid( scheduled.begin(), scheduled.end() );
+   paid.insert( paid.end(), standbys.begin(), standbys.end() );
+   BOOST_REQUIRE_EQUAL( success(), vote( "alice1111111"_n, paid ) );
+   produce_blocks( 250 );
+
+   for( const auto& p : paid ) {
+      const auto key = new_bls_key();
+      BOOST_REQUIRE_EQUAL( success(),
+                           regfinkey( p, key.get_public_key().to_string(), key.proof_of_possession().to_string() ) );
+   }
+   BOOST_REQUIRE_EQUAL( success(), switchtosvnn( config::system_account_name ) );
+   produce_blocks( 250 );
+   produce_block( fc::hours( 13 ) );
+   produce_blocks( 250 );
+   const auto saved = get_rotation_state();
+   const uint32_t old_standby_index = saved["sbp_in_index"].as<uint32_t>();
+   BOOST_REQUIRE_GE( old_standby_index, 21u );
+   BOOST_REQUIRE_LE( old_standby_index, 24u );
+
+   std::vector<account_name> keyless = {
+      "keylessproda"_n, "keylessprodb"_n, "keylessprodc"_n,
+      "keylessprodd"_n, "keylessprode"_n
+   };
+   setup_producer_accounts( keyless, core_sym::from_string("1000.0000") );
+   for( const auto& p : keyless ) {
+      BOOST_REQUIRE_EQUAL( success(), buyrambytes( config::system_account_name, p, 16 * 1024 ) );
+      BOOST_REQUIRE_EQUAL( success(), regproducer(p) );
+   }
+   std::vector<account_name> shortage_vote( scheduled.begin(), scheduled.begin() + 20 );
+   shortage_vote.insert( shortage_vote.end(), keyless.begin(), keyless.end() );
+   BOOST_REQUIRE_EQUAL( success(), vote( "alice1111111"_n, shortage_vote ) );
+   produce_blocks( 250 );
+   produce_block( fc::hours( 13 ) );
+   const auto shortage = get_rotation_state();
+   BOOST_REQUIRE_EQUAL( old_standby_index, shortage["sbp_in_index"].as<uint32_t>() );
+   BOOST_REQUIRE_NE( 0u, shortage["bp_out_index"].as<uint32_t>() & (uint32_t(1) << 31) );
+
+   // Restore the original 25 keyed candidates before the new 12-hour
+   // accounting window expires. The postponed pair advances immediately,
+   // preserving the old standby cursor without closing that window twice.
+   BOOST_REQUIRE_EQUAL( success(), vote( "alice1111111"_n, paid ) );
+   produce_blocks( 250 );
+   const auto recovered = get_rotation_state();
+   const uint32_t expected_index = old_standby_index == 24 ? 21 : old_standby_index + 1;
+   BOOST_REQUIRE_EQUAL( expected_index, recovered["sbp_in_index"].as<uint32_t>() );
+   BOOST_REQUIRE_EQUAL( 0u, recovered["bp_out_index"].as<uint32_t>() & (uint32_t(1) << 31) );
+   BOOST_REQUIRE_EQUAL( shortage["last_rotation_time"].as_string(),
+                        recovered["last_rotation_time"].as_string() );
+   BOOST_REQUIRE_EQUAL( standbys[expected_index - 21], recovered["sbp_currently_in"].as<name>() );
+   const auto policy = get_last_prop_finalizers();
+   bool found_next_standby = false;
+   for( const auto& fin : policy["last_proposed_finalizers"].get_array() ) {
+      if( fin["fin_authority"]["description"].as_string() == standbys[expected_index - 21].to_string() ) {
+         found_next_standby = true;
+      }
+   }
+   BOOST_REQUIRE( found_next_standby );
+} FC_LOG_AND_RETHROW()
+
 BOOST_AUTO_TEST_SUITE_END()

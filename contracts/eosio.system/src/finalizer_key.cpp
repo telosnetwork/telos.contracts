@@ -293,22 +293,14 @@ namespace eosiosystem {
       if( fin_key_itr->is_active(finalizer->active_key_id) ) {
          check( finalizer->finalizer_key_count == 1, "cannot delete an active key unless it is the last registered finalizer key, has " + std::to_string(finalizer->finalizer_key_count) + " keys");
 
-         // Deleting the active (and, per the check above, last) key removes this producer from the
-         // keyed set. Under Savanna, update_elected_producers() stops proposing (freezing both the
-         // producer schedule and finalizer policy) when the number of keyed, active, voted
-         // producers falls below last_producer_schedule_size. Block the deletion only in that case
-         // -- i.e. when there is no replacement to keep the schedule full. When enough other keyed
-         // producers remain, the schedule simply replaces this one, which is allowed (this is the
-         // normal finalizer-replacement flow).
+         // Simulate deletion against the same raw top-25 voted candidate set
+         // used by the scheduler. Unpaid lower ranks cannot replace this key.
          auto prod = _producers.find( finalizer_name.value );
          if( is_savanna_consensus() && prod != _producers.end() && prod->is_active ) {
+            const auto candidates = get_producer_candidates(true);
             uint32_t other_keyed_active = 0;
-            for( auto fitr = _finalizers.begin(); fitr != _finalizers.end(); ++fitr ) {
-               if( fitr->finalizer_name == finalizer_name || fitr->active_key_binary.empty() ) {
-                  continue;
-               }
-               auto other_prod = _producers.find( fitr->finalizer_name.value );
-               if( other_prod != _producers.end() && other_prod->is_active && other_prod->total_votes > 0 ) {
+            for( const auto& candidate : candidates ) {
+               if( candidate != finalizer_name && has_active_finalizer_key(candidate) ) {
                   ++other_keyed_active;
                }
             }

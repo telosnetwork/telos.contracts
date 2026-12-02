@@ -77,6 +77,10 @@ namespace eosiosystem {
    static constexpr int64_t  useconds_per_day      = int64_t(seconds_per_day) * 1000'000ll;
    static constexpr int64_t  useconds_per_hour     = int64_t(seconds_per_hour) * 1000'000ll;
    static constexpr uint32_t blocks_per_day        = 2 * seconds_per_day; // half seconds per day
+   static constexpr uint32_t max_paid_producers    = 25; // 21 active and four paid standbys
+   // High bit marks a keyed-shortage boundary needing a rotation retry when keys recover.
+   // The low bits retain the saved active-seat cursor; persisted row layout is unchanged.
+   static constexpr uint32_t rotation_retry_flag   = uint32_t(1) << 31;
 
    static constexpr int64_t  min_activated_stake   = 150'000'000'0000;
    static constexpr int64_t  ram_gift_bytes        = 1400;
@@ -1896,6 +1900,7 @@ namespace eosiosystem {
          void update_voting_power( const name& voter, const asset& total_update );
 
          // defined in voting.cpp
+         std::vector<name> get_producer_candidates( bool require_positive_votes ) const;
          void register_producer( const name& producer, const eosio::block_signing_authority& producer_authority, const std::string& url, uint16_t location );
          void update_elected_producers( const block_timestamp& timestamp );
          void update_votes( const name& voter, const name& proxy, const std::vector<name>& producers, bool voting, bool recalculating = false );

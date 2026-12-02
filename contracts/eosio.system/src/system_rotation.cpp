@@ -5,7 +5,6 @@
 #define ONE_HOUR_US 900000000       // debug version
 #define SIX_MINUTES_US 360000000    // debug version
 #define TWELVE_MINUTES_US 720000000 // debug version
-#define MAX_PRODUCERS 35     // revised for TEDP 2 Phase 2, also set in producer_pay.cpp, change in both places
 #define TOP_PRODUCERS 21
 #define MAX_VOTE_PRODUCERS 30
 
@@ -88,6 +87,18 @@ void system_contract::restart_missed_blocks_per_rotation(
       });
     }
   }
+
+  // A producer can leave the capped candidate set while still carrying misses
+  // from this rotation window. Flush those rows at the boundary as well, so a
+  // later return to the schedule cannot combine misses from separate windows.
+  // Candidate rows were already cleared above; preserve their strike decay.
+  for (auto pitr = _producers.begin(); pitr != _producers.end(); ++pitr) {
+    if (pitr->missed_blocks_per_rotation == 0) continue;
+    _producers.modify(pitr, same_payer, [&](auto& p) {
+      p.lifetime_missed_blocks += p.missed_blocks_per_rotation;
+      p.missed_blocks_per_rotation = 0;
+    });
+  }
 }
 
  bool system_contract::is_in_range(int32_t index, int32_t low_bound, int32_t up_bound) {
@@ -106,11 +117,16 @@ std::vector<producer_location_pair> system_contract::check_rotation_state( std::
 
         if(total_active_voted_prods <= TOP_PRODUCERS) {
           _grotation.bp_out_index = TOP_PRODUCERS;
-          _grotation.sbp_in_index = MAX_PRODUCERS+1;
+          _grotation.sbp_in_index = max_paid_producers+1;
         }
       };
 
-      if (_grotation.next_rotation_time <= block_time) {
+      const bool rotation_due = _grotation.next_rotation_time <= block_time;
+      const bool retry_after_keyed_shortage = (_grotation.bp_out_index & rotation_retry_flag) != 0;
+      // The retry flag is persisted in the high bit only while the keyed set
+      // is short. Remove it before comparing or indexing the saved cursor.
+      _grotation.bp_out_index &= ~rotation_retry_flag;
+      if (rotation_due || retry_after_keyed_shortage) {
 
         if (total_active_voted_prods > TOP_PRODUCERS) {
           _grotation.bp_out_index = _grotation.bp_out_index >= TOP_PRODUCERS - 1 ? 0 : _grotation.bp_out_index + 1;
@@ -127,8 +143,12 @@ std::vector<producer_location_pair> system_contract::check_rotation_state( std::
           clear_rotation();
         }
 
-        update_rotation_time(block_time);
-        restart_missed_blocks_per_rotation(prods);
+        // A recovery retry rotates immediately, but the missed-block window
+        // was already closed at the shortage boundary. Do not close it twice.
+        if (rotation_due) {
+          update_rotation_time(block_time);
+          restart_missed_blocks_per_rotation(prods);
+        }
       }
       else {
         if(total_active_voted_prods <= TOP_PRODUCERS) {
@@ -148,7 +168,7 @@ std::vector<producer_location_pair> system_contract::check_rotation_state( std::
 
           if(it_bp == prods.end() || it_sbp == prods.end()) {
               clear_rotation();
-          } else if (!is_in_range(_bp_index, 0, TOP_PRODUCERS) || !is_in_range(_sbp_index, TOP_PRODUCERS, MAX_PRODUCERS)) {
+          } else if (!is_in_range(_bp_index, 0, TOP_PRODUCERS) || !is_in_range(_sbp_index, TOP_PRODUCERS, max_paid_producers)) {
               clear_rotation();
           }
         }
