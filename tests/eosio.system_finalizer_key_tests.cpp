@@ -307,7 +307,7 @@ BOOST_FIXTURE_TEST_CASE( keyed_shortage_still_closes_missed_block_window, finali
       "keylessproda"_n, "keylessprodb"_n, "keylessprodc"_n,
       "keylessprodd"_n, "keylessprode"_n
    };
-   setup_producer_accounts( keyless, core_sym::from_string("10.0000") );
+   setup_producer_accounts( keyless, core_sym::from_string("1000.0000") );
    for( const auto& p : keyless ) {
       BOOST_REQUIRE_EQUAL( success(), buyrambytes( config::system_account_name, p, 16 * 1024 ) );
       BOOST_REQUIRE_EQUAL( success(), regproducer( p ) );
@@ -354,7 +354,7 @@ BOOST_FIXTURE_TEST_CASE( keyed_shortage_retries_next_standby_without_second_rese
    std::vector<account_name> standbys = {
       "spareproda"_n, "spareprodb"_n, "spareprodc"_n, "spareprodd"_n
    };
-   setup_producer_accounts( standbys, core_sym::from_string("10.0000") );
+   setup_producer_accounts( standbys, core_sym::from_string("1000.0000") );
    for( const auto& p : standbys ) {
       BOOST_REQUIRE_EQUAL( success(), buyrambytes( config::system_account_name, p, 16 * 1024 ) );
       BOOST_REQUIRE_EQUAL( success(), regproducer(p) );
@@ -382,7 +382,7 @@ BOOST_FIXTURE_TEST_CASE( keyed_shortage_retries_next_standby_without_second_rese
       "keylessproda"_n, "keylessprodb"_n, "keylessprodc"_n,
       "keylessprodd"_n, "keylessprode"_n
    };
-   setup_producer_accounts( keyless, core_sym::from_string("10.0000") );
+   setup_producer_accounts( keyless, core_sym::from_string("1000.0000") );
    for( const auto& p : keyless ) {
       BOOST_REQUIRE_EQUAL( success(), buyrambytes( config::system_account_name, p, 16 * 1024 ) );
       BOOST_REQUIRE_EQUAL( success(), regproducer(p) );
